@@ -1,0 +1,8 @@
+#!/bin/sh
+# Fake nbfc CLI for testing: the applet asks "nbfc show-variable socket_file"
+# for the daemon's socket path.
+if [ "$1" = "show-variable" ] && [ "$2" = "socket_file" ]; then
+  echo "${NBFC_TEST_SOCKET:-/tmp/nbfc-test-stub.sock}"
+  exit 0
+fi
+exit 0

@@ -1,0 +1,12 @@
+[Applet Factory]
+Id=NbfcAppletFactory
+InProcess=false
+Location=@NBFC_APPLET_LOCATION@
+Name=NBFC Applet Factory
+Description=Factory for the NBFC fan control applet
+
+[NbfcApplet]
+Name=NBFC
+Description=Fan control for nbfc-linux
+Icon=mate-applet-nbfc
+Platforms=X11;Wayland;
