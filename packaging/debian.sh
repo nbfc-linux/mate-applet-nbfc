@@ -3,84 +3,113 @@
 set -e
 export DEBIAN_FRONTEND=noninteractive
 
+cd "$(dirname "$0")"
+
 osr=/etc/os-release; [ -r "$osr" ] || osr=/usr/lib/os-release
 [ -r "$osr" ] || { echo "Unsupported OS"; exit 1; }
 . "$osr"
 case " ${ID:-} ${ID_LIKE:-} " in
-  *debian*|*ubuntu*) ;;
+  *debian*|*ubuntu*) ;;  # Mint 21: ID_LIKE=ubuntu without debian
   *) echo "Not on debian"; exit 1 ;;
 esac
 
 apt update
 
-apt install -y \
+apt install -y --no-install-recommends \
+  ca-certificates \
   git \
-  make \
-  ruby \
-  binutils \
-  meson \
-  ninja-build \
-  pkg-config \
   gcc \
+  meson \
   libgtk-3-dev \
   libmate-panel-applet-dev
-
-export PATH="$(ruby -r rubygems -e 'print Gem.user_dir')/bin:$PATH"
-
-type fpm || {
-  gem install --user-install fpm
-
-  # Some distros (Ruby 4.0) ship user executables suffixed with the ruby
-  # flavor (fpm.ruby4.0); add a plain-named alias for PATH lookup.
-  GEM_BIN="$(ruby -r rubygems -e 'print Gem.user_dir')/bin"
-  SUFFIXED=$(ls "$GEM_BIN"/fpm.* 2>/dev/null | head -n1)
-  if [ -n "$SUFFIXED" ]; then
-    ln -sf "$SUFFIXED" "$GEM_BIN/fpm"
-  fi
-}
 
 # With an argument, build that source tree instead of cloning from GitHub.
 if [ $# -ge 1 ]; then
   [ -d "$1" ] || { echo "Not a directory: $1"; exit 1; }
   SRC="$1"
 else
-  rm -rf /tmp/mate-applet-nbfc-src
-
-  git clone https://github.com/nbfc-linux/mate-applet-nbfc /tmp/mate-applet-nbfc-src
-
-  SRC=/tmp/mate-applet-nbfc-src
+  rm -rf mate-applet-nbfc
+  git clone https://github.com/nbfc-linux/mate-applet-nbfc
+  SRC=mate-applet-nbfc
 fi
-
-VERSION=$(cd "$SRC" && ./get_version.sh)
 
 cd "$SRC"
 
-rm -rf /tmp/mate-applet-nbfc.build
+VERSION=$(./get_version.sh)
 
 meson setup build --prefix=/usr
 meson compile -C build
-DESTDIR=/tmp/mate-applet-nbfc.build meson install -C build
 
-fpm -s dir -t deb \
-  -n mate-applet-nbfc \
-  -v "$VERSION" \
-  -a "$(dpkg --print-architecture)" \
-  --license "GPL-3.0-or-later" \
-  --maintainer "Benjamin Abendroth (braph93@gmx.de)" \
-  --description "MATE panel applet for NBFC-Linux" \
-  --depends "mate-panel" \
-  --prefix / \
-  -C /tmp/mate-applet-nbfc.build \
-  usr
+DEST_DIR=/tmp/mate-applet-nbfc.deb
+
+rm -rf "$DEST_DIR"
+
+mkdir -p "$DEST_DIR/DEBIAN"
+
+DESTDIR="$DEST_DIR" meson install -C build
+
+find $DEST_DIR -type f | while IFS= read -r f; do
+  if [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; then strip --strip-unneeded "$f"; fi
+done
+
+# fpm parity: Installed-Size = int(bytes/1024)
+INSTALLED_SIZE=$(find "$DEST_DIR" -type f -not -path "$DEST_DIR/DEBIAN/*" -printf '%s\n' | awk '{s+=$1} END {printf "%d\n", s/1024}')
+
+ARCH=$(dpkg --print-architecture)
+
+cat > "$DEST_DIR/DEBIAN/control" <<'EOF'
+Package: mate-applet-nbfc
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Benjamin Abendroth <braph93@gmx.de>
+Installed-Size: @INSTALLED_SIZE@
+Depends: mate-panel
+Section: x11
+Priority: optional
+Homepage: https://github.com/nbfc-linux/mate-applet-nbfc
+Description: MATE panel applet for NBFC-Linux
+EOF
+
+sed -i \
+  -e "s|@VERSION@|$VERSION|g" \
+  -e "s|@ARCH@|$ARCH|g" \
+  -e "s|@INSTALLED_SIZE@|$INSTALLED_SIZE|g" \
+  "$DEST_DIR/DEBIAN/control"
+
+mkdir -p "$DEST_DIR/usr/share/doc/mate-applet-nbfc"
+cat > "$DEST_DIR/usr/share/doc/mate-applet-nbfc/copyright" <<'EOF'
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: mate-applet-nbfc
+Source: https://github.com/nbfc-linux/mate-applet-nbfc
+
+Files: *
+Copyright: 2026 Benjamin Abendroth
+License: GPL-3+
+EOF
+
+BUILD_DATE=$(date +%F)
+cat > "$DEST_DIR/usr/share/doc/mate-applet-nbfc/changelog" <<EOF
+mate-applet-nbfc ($VERSION) stable; urgency=medium
+
+  * Package built on $BUILD_DATE.
+
+ -- Benjamin Abendroth <braph93@gmx.de>  $(date -R)
+EOF
+gzip -9 -n -f "$DEST_DIR/usr/share/doc/mate-applet-nbfc/changelog"
+
+# md5sums sorted bytewise (LC_ALL=C) like fpm/Ruby.
+(cd "$DEST_DIR" && find . -type f -not -path './DEBIAN/*' -printf '%P\n' | LC_ALL=C sort | while IFS= read -r f; do md5sum "$f"; done) > "$DEST_DIR/DEBIAN/md5sums"
 
 OUT_DIR="/root/$(basename "$0" .sh)/packages"
 
+rm -rf "$OUT_DIR"
+
 mkdir -p "$OUT_DIR"
 
-PKG=$(ls mate-applet-nbfc_*.deb)
+PKG="$OUT_DIR/mate-applet-nbfc_${VERSION}_${ARCH}.deb"
 
-cp "$PKG" "$OUT_DIR"
+dpkg-deb --build --root-owner-group -Zgzip "$DEST_DIR" "$PKG"
 
-apt install -y "$OUT_DIR/$(basename "$PKG")"
+apt install -y "$PKG"
 
 test -n "$(ls /usr/lib/mate-panel/mate-applet-nbfc /usr/libexec/mate-panel/mate-applet-nbfc 2>/dev/null)"
