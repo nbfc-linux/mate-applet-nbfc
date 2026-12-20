@@ -61,11 +61,19 @@ MATE panel applet for NBFC-Linux
 %setup -q
 
 %build
-meson setup build --prefix=/usr
+# fix: rpmlint W: position-independent-executable-suggested -- openSUSE's gcc
+# does not enable PIE by default, so the applet ended up as ET_EXEC; force
+# meson to build position-independent executables to satisfy openSUSE's
+# hardening policy (verified: -Db_pie=true yields an ET_DYN binary).
+meson setup build --prefix=/usr -Db_pie=true
 meson compile -C build
 
 %install
 DESTDIR=%{buildroot} meson install -C build
+# fix: rpmlint W: no-documentation -- also ship LICENSE/README.md in the
+# standard docdir so the rpm carries a documentation payload.
+install -d -m 755 %{buildroot}%{_docdir}/%{name}
+install -m 644 LICENSE README.md %{buildroot}%{_docdir}/%{name}/
 
 %files
 %{_libexecdir}/mate-panel/mate-applet-nbfc
@@ -73,6 +81,7 @@ DESTDIR=%{buildroot} meson install -C build
 %{_datadir}/dbus-1/services/*
 %{_datadir}/mate-applet-nbfc/*
 %{_datadir}/icons/hicolor/*/apps/mate-applet-nbfc.png
+%{_docdir}/%{name}/*
 EOF
 
 sed -i \

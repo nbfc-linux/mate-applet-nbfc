@@ -48,26 +48,31 @@ mkdir -p "$DEST_DIR/DEBIAN"
 
 DESTDIR="$DEST_DIR" meson install -C build
 
-find $DEST_DIR -type f | while IFS= read -r f; do
-  if [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; then strip --strip-unneeded "$f"; fi
-done
+# fix: lintian E: unstripped-binary-or-object -- strip ELF binaries; strip refuses non-ELF files on its own.
+find "$DEST_DIR" -type f -exec strip --strip-unneeded {} + 2>/dev/null || true
 
 # fpm parity: Installed-Size = int(bytes/1024)
 INSTALLED_SIZE=$(find "$DEST_DIR" -type f -not -path "$DEST_DIR/DEBIAN/*" -printf '%s\n' | awk '{s+=$1} END {printf "%d\n", s/1024}')
 
 ARCH=$(dpkg --print-architecture)
 
+# fix: lintian E: missing-dependency-on-libc -- the applet binary links
+# libc.so.6 and libgtk-3 directly, so list them explicitly (same convention
+# as the sibling nbfc projects). fix: lintian E:
+# extended-description-is-empty -- add an extended description.
 cat > "$DEST_DIR/DEBIAN/control" <<'EOF'
 Package: mate-applet-nbfc
 Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: Benjamin Abendroth <braph93@gmx.de>
 Installed-Size: @INSTALLED_SIZE@
-Depends: mate-panel
+Depends: libc6, libgtk-3-0 | libgtk-3-0t64, mate-panel
 Section: x11
 Priority: optional
 Homepage: https://github.com/nbfc-linux/mate-applet-nbfc
 Description: MATE panel applet for NBFC-Linux
+ Applet for the MATE panel that displays and controls the
+ fan speeds of the NBFC-Linux daemon.
 EOF
 
 sed -i \

@@ -66,6 +66,10 @@ meson compile -C build
 
 %install
 DESTDIR=%{buildroot} meson install -C build
+# fix: rpmlint W: no-documentation -- also ship LICENSE/README.md in the
+# standard docdir so the rpm carries a documentation payload.
+install -d -m 755 %{buildroot}%{_docdir}/%{name}
+install -m 644 LICENSE README.md %{buildroot}%{_docdir}/%{name}/
 
 %files
 %{_libexecdir}/mate-panel/mate-applet-nbfc
@@ -73,6 +77,7 @@ DESTDIR=%{buildroot} meson install -C build
 %{_datadir}/dbus-1/services/*
 %{_datadir}/mate-applet-nbfc/*
 %{_datadir}/icons/hicolor/*/apps/mate-applet-nbfc.png
+%{_docdir}/%{name}/*
 EOF
 
 sed -i \
