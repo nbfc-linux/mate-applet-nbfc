@@ -16,6 +16,8 @@ Test on every distribution nbfc-linux ships packages for:
 - Fedora 44
 - Fedora 45
 - openSUSE Tumbleweed
+- Void Linux
+- Alpine Linux
 
 Build each with `packaging/build.py --os <distro> --local ...`; each family
 script installs the package it built inside the container as a dependency

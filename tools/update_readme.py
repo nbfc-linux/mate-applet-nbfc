@@ -30,6 +30,8 @@ FAMILIES = [
     ('fedora-44-',        'Fedora 44',              'sudo dnf install ./%s'),
     ('fedora-43-',        'Fedora 43',              'sudo dnf install ./%s'),
     ('opensuse-',          'OpenSuse (Tumbleweed)',  'sudo zypper install ./%s'),
+    ('void-',             'Void Linux',              'sudo xbps-rindex -a ./%s && sudo xbps-install -y -R . %s'),
+    ('alpine-',           'Alpine Linux',            'sudo apk add --allow-untrusted ./%s'),
 ]
 
 rows = []
@@ -37,7 +39,7 @@ for prefix, label, command in FAMILIES:
     for asset in release['assets']:
         if asset['name'].startswith(prefix):
             rows.append('| %s | [%s](%s) | `%s` |' % (
-                label, TAG, asset['browser_download_url'], command % asset['name']))
+                label, TAG, asset['browser_download_url'], command % ((asset['name'],) * command.count('%s'))))
             break
 
 content = content.replace('%TAG%', TAG)
