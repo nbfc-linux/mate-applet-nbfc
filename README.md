@@ -7,9 +7,28 @@ It is written in C.
 
 ## Installation
 
-_No prebuilt packages yet. This table is generated into README.md from_
-_README.md.in by `tools/update_readme.py` once the repository has a GitHub_
-_release; see the note at the bottom of this file._
+| Operating System | Download | Command |
+|-----------------------|--------------------------------|-------------------------------------------------
+| Arch Linux | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/arch-linux-mate-applet-nbfc-git-1.0.0-1-x86_64.pkg.tar.zst) | `sudo pacman -U ./arch-linux-mate-applet-nbfc-git-1.0.0-1-x86_64.pkg.tar.zst` |
+| Debian Trixie | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/debian-trixie-mate-applet-nbfc_1.0.0_amd64.deb) | `sudo apt install ./debian-trixie-mate-applet-nbfc_1.0.0_amd64.deb` |
+| Debian Bookworm | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/debian-bookworm-mate-applet-nbfc_1.0.0_amd64.deb) | `sudo apt install ./debian-bookworm-mate-applet-nbfc_1.0.0_amd64.deb` |
+| Ubuntu Resolute | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/ubuntu-resolute-mate-applet-nbfc_1.0.0_amd64.deb) | `sudo apt install ./ubuntu-resolute-mate-applet-nbfc_1.0.0_amd64.deb` |
+| Ubuntu Noble | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/ubuntu-noble-mate-applet-nbfc_1.0.0_amd64.deb) | `sudo apt install ./ubuntu-noble-mate-applet-nbfc_1.0.0_amd64.deb` |
+| Ubuntu Jammy | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/ubuntu-jammy-mate-applet-nbfc_1.0.0_amd64.deb) | `sudo apt install ./ubuntu-jammy-mate-applet-nbfc_1.0.0_amd64.deb` |
+| Linux Mint 22 (Wilma) | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/linux-mint-22-mate-applet-nbfc_1.0.0_amd64.deb) | `sudo apt install ./linux-mint-22-mate-applet-nbfc_1.0.0_amd64.deb` |
+| Linux Mint 21 (Vanessa) | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/linux-mint-21-mate-applet-nbfc_1.0.0_amd64.deb) | `sudo apt install ./linux-mint-21-mate-applet-nbfc_1.0.0_amd64.deb` |
+| Fedora 45 | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/fedora-45-mate-applet-nbfc-1.0.0-1.x86_64.rpm) | `sudo dnf install ./fedora-45-mate-applet-nbfc-1.0.0-1.x86_64.rpm` |
+| Fedora 44 | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/fedora-44-mate-applet-nbfc-1.0.0-1.x86_64.rpm) | `sudo dnf install ./fedora-44-mate-applet-nbfc-1.0.0-1.x86_64.rpm` |
+| Fedora 43 | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/fedora-43-mate-applet-nbfc-1.0.0-1.x86_64.rpm) | `sudo dnf install ./fedora-43-mate-applet-nbfc-1.0.0-1.x86_64.rpm` |
+| OpenSuse (Tumbleweed) | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/opensuse-mate-applet-nbfc-1.0.0-1.x86_64.rpm) | `sudo zypper install ./opensuse-mate-applet-nbfc-1.0.0-1.x86_64.rpm` |
+| Void Linux | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/void-mate-applet-nbfc-1.0.0_1.x86_64.xbps) | `sudo xbps-rindex -a ./void-mate-applet-nbfc-1.0.0_1.x86_64.xbps && sudo xbps-install -y -R . void-mate-applet-nbfc-1.0.0_1.x86_64.xbps` |
+| Alpine Linux | [1.0.0](https://github.com/nbfc-linux/mate-applet-nbfc/releases/download/1.0.0/alpine-mate-applet-nbfc-1.0.0-r0.apk) | `sudo apk add --allow-untrusted ./alpine-mate-applet-nbfc-1.0.0-r0.apk` |
+
+Arch Linux users can also install the applet from the Arch User Repository:
+
+```sh
+yay -S mate-applet-nbfc
+```
 
 ### From source
 
@@ -65,8 +84,3 @@ release (tag, package download links). Run `make` to regenerate `README.md`
 ## License
 
 GPL-3.0-or-later, see LICENSE.
-
-The package tables and download links in this file are generated from
-README.md.in by `tools/update_readme.py`, which fills in the values of the
-latest GitHub release (tag, package download links). Run `make` to regenerate
-README.md — this works once the repository has a release.

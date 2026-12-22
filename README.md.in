@@ -11,6 +11,12 @@ It is written in C.
 |-----------------------|--------------------------------|-------------------------------------------------
 %PACKAGES_TABLE%
 
+Arch Linux users can also install the applet from the Arch User Repository:
+
+```sh
+yay -S mate-applet-nbfc
+```
+
 ### From source
 
 ```sh
