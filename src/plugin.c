@@ -1,6 +1,7 @@
 #include "plugin.h"
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <mate-panel-applet.h>
 
@@ -12,15 +13,51 @@
 // tray.ico stays in the repo for other desktops.
 #define NBFC_APPLET_ICON_FILE  DATA_DIR "/tray.png"
 
-static GtkWidget*       NBFC_Applet_Image;
-static GtkWidget*       NBFC_Applet_Popup;
-static struct FanData   NBFC_Applet_Fans[NBFC_MAX_FANS];
-static bool             NBFC_Applet_ToggleSuppressed;
-static guint            NBFC_Applet_IconSize;
+struct NBFC_AppletState {
+  GtkWidget* image;
+  GtkWidget* popup;
+  struct FanData fans[NBFC_MAX_FANS];
+  bool toggle_suppressed;
+  guint icon_size;
+};
+
+struct FanUserData {
+  struct NBFC_AppletState* state;
+  int fan;
+};
+
+// Fan speed is whole percent (0-100, step 1): round and clamp defensively
+// so a fractional value can never reach the nbfc client — the C counterpart
+// of the Math.round+clamp the cinnamon/gnome applets apply at handoff.
+// Negated comparisons also catch NaN (which would make the (int) cast UB).
+static float Fan_RoundedSpeed(float speed) {
+  if (!(speed >= 0.0f))
+    return 0.0f;
+  if (!(speed <= 100.0f))
+    return 100.0f;
+  return (float) (int) (speed + 0.5f);
+}
+
+static void Fan_CapUtf8(char* s, gsize max_chars) {
+  char* p = s;
+  gsize count = 0;
+  while (*p != '\0' && count < max_chars) {
+    ++p;
+    while (((unsigned char) *p & 0xC0) == 0x80)
+      ++p;
+    ++count;
+  }
+  *p = '\0';
+}
 
 static void Fan_SliderChanged(GtkRange* range, gpointer user_data) {
-  const int   fan = (int) (uintptr_t) user_data;
-  const float val = gtk_range_get_value(range);
+  struct FanUserData* data = user_data;
+  const int   fan = data->fan;
+  // A GtkScale with step 1 already snaps drag ticks to integers (GTK derives
+  // round-digits 0 from step >= 1), but rounding at the handoff keeps the
+  // client value integer regardless. Still fires on every drag tick — no
+  // change-gating.
+  const float val = Fan_RoundedSpeed(gtk_range_get_value(range));
 
   // check=false: fire and forget. Every drag step fires this at the daemon;
   // reading and validating the reply would only slow the drag path down.
@@ -28,43 +65,69 @@ static void Fan_SliderChanged(GtkRange* range, gpointer user_data) {
 
   // Deactivating "Auto" emits "toggled", which would re-send the same speed
   // via Fan_ToggleChanged. Suppress: the slider change is the only request.
-  NBFC_Applet_ToggleSuppressed = true;
-  gtk_toggle_button_set_active(NBFC_Applet_Fans[fan].toggle, false);
-  NBFC_Applet_ToggleSuppressed = false;
+  data->state->toggle_suppressed = true;
+  gtk_toggle_button_set_active(data->state->fans[fan].toggle, false);
+  data->state->toggle_suppressed = false;
 }
 
 static void Fan_ToggleChanged(GtkToggleButton* button, gpointer user_data) {
-  if (NBFC_Applet_ToggleSuppressed)
+  struct FanUserData* data = user_data;
+  if (data->state->toggle_suppressed)
     return;
 
-  const int   fan    = (int) (uintptr_t) user_data;
+  const int   fan    = data->fan;
   const bool  active = gtk_toggle_button_get_active(button);
+  // -1.0f is the auto sentinel understood by NBFC_SetFanSpeed and must pass
+  // through unclamped; only the manual slider speed gets rounded/clamped.
   const float speed  = active ? -1.0f :
-    gtk_range_get_value(GTK_RANGE(NBFC_Applet_Fans[fan].slider));
+    Fan_RoundedSpeed(gtk_range_get_value(GTK_RANGE(data->state->fans[fan].slider)));
 
   NBFC_SetFanSpeed(fan, speed, false, NULL);
 }
 
-static GtkWidget* Fan_CreateControls(int fan_index, float speed, bool auto_mode)
+static GtkWidget* Fan_CreateControls(struct NBFC_AppletState* state, int fan_index,
+    const struct NBFC_FanInfo* fan)
 {
   GtkWidget* box;
   GtkWidget* slider;
   GtkWidget* check;
-  const gpointer user_data = (gpointer) (uintptr_t) fan_index;
+  GtkWidget* name_label;
+  GtkWidget* value_label;
+  struct FanUserData* user_data;
+  char text[128];
+
+  user_data = g_new(struct FanUserData, 1);
+  user_data->state = state;
+  user_data->fan = fan_index;
 
   box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 
+  snprintf(text, sizeof(text), "#%d %s", fan_index, fan->name ? fan->name : "");
+  Fan_CapUtf8(text, 20);
+  name_label = gtk_label_new(text);
+
+  snprintf(text, sizeof(text), "%d%% / %.2f °C",
+      (int) Fan_RoundedSpeed((float) fan->current_speed), fan->temperature);
+  value_label = gtk_label_new(text);
+
+  // Range 0..100 with step 1: GTK derives digits/round-digits 0 from a step
+  // >= 1, so drag ticks land on the integer grid. The daemon's
+  // requested_speed is a raw parsed double and may be fractional or out of
+  // range, so snap it before the programmatic set.
   slider = gtk_scale_new_with_range(GTK_ORIENTATION_VERTICAL, 0, 100, 1);
-  gtk_range_set_value(GTK_RANGE(slider), speed);
+  gtk_range_set_value(GTK_RANGE(slider), Fan_RoundedSpeed((float) fan->requested_speed));
   gtk_scale_set_draw_value(GTK_SCALE(slider), TRUE);
   gtk_scale_set_value_pos(GTK_SCALE(slider), GTK_POS_TOP);
   gtk_widget_set_size_request(slider, 80, 200);
 
   check = gtk_check_button_new_with_label("Auto");
-  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), auto_mode);
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fan->auto_mode);
 
+  gtk_box_pack_start(GTK_BOX(box), name_label, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(box), value_label, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(box), slider, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
+  g_object_set_data_full(G_OBJECT(box), "nbfc-user-data", user_data, g_free);
 
   g_signal_connect(
       slider,
@@ -80,27 +143,17 @@ static GtkWidget* Fan_CreateControls(int fan_index, float speed, bool auto_mode)
       user_data
   );
 
-  NBFC_Applet_Fans[fan_index].toggle = GTK_TOGGLE_BUTTON(check);
-  NBFC_Applet_Fans[fan_index].slider = GTK_SCALE(slider);
+  state->fans[fan_index].toggle = GTK_TOGGLE_BUTTON(check);
+  state->fans[fan_index].slider = GTK_SCALE(slider);
 
   return box;
 }
 
-static GtkWidget* NBFC_Applet_CreatePopup(void)
+static GtkWidget* NBFC_Applet_CreatePopupWindow(void)
 {
-  GtkWidget* box;
-  GtkWidget* window = NULL;
-  struct NBFC_ServiceInfo info;
-  struct NBFC_Error error;
-
-  if (NBFC_GetServiceStatus(&info, &error) != 0) {
-    WARN("Cannot get status: %s", error.message);
-    return NULL;
-  }
-
   // Mirror the clock applet's calendar popup: TOPLEVEL+UTILITY positions
   // correctly, unlike an override-redirect POPUP window.
-  window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  GtkWidget* window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_type_hint(GTK_WINDOW(window), GDK_WINDOW_TYPE_HINT_UTILITY);
   gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
   gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
@@ -109,23 +162,54 @@ static GtkWidget* NBFC_Applet_CreatePopup(void)
   gtk_window_set_keep_above(GTK_WINDOW(window), TRUE);
   gtk_window_stick(GTK_WINDOW(window));
 
-  box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-  gtk_container_set_border_width(GTK_CONTAINER(box), 10);
+  return window;
+}
 
+static GtkWidget* NBFC_Applet_CreateMessagePopup(const char* message)
+{
+  GtkWidget* window = NBFC_Applet_CreatePopupWindow();
+  GtkWidget* label = gtk_label_new(message);
+  gtk_container_add(GTK_CONTAINER(window), label);
+  return window;
+}
+
+static GtkWidget* NBFC_Applet_CreatePopup(struct NBFC_AppletState* state)
+{
+  GtkWidget* window;
+  GtkWidget* outer;
+  GtkWidget* fans_box;
+  GtkWidget* notice;
+  struct NBFC_ServiceInfo info;
+  struct NBFC_Error error;
+
+  if (NBFC_GetServiceStatus(&info, &error) != 0) {
+    WARN("Cannot get status: %s", error.message);
+    return NBFC_Applet_CreateMessagePopup("NBFC-Linux not running");
+  }
+
+  window = NBFC_Applet_CreatePopupWindow();
+
+  outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  gtk_container_set_border_width(GTK_CONTAINER(outer), 10);
+
+  if (info.read_only) {
+    notice = gtk_label_new("Service is read-only");
+    gtk_box_pack_start(GTK_BOX(outer), notice, FALSE, FALSE, 0);
+  }
+
+  fans_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   for (int fan_index = 0; fan_index < info.fan_count; ++fan_index) {
     gtk_box_pack_start(
-        GTK_BOX(box),
-        Fan_CreateControls(
-            fan_index,
-            (float) info.fans[fan_index].requested_speed,
-            info.fans[fan_index].auto_mode),
+        GTK_BOX(fans_box),
+        Fan_CreateControls(state, fan_index, &info.fans[fan_index]),
         TRUE, TRUE, 0
     );
   }
+  gtk_box_pack_start(GTK_BOX(outer), fans_box, TRUE, TRUE, 0);
 
   NBFC_FreeServiceStatus(&info);
 
-  gtk_container_add(GTK_CONTAINER(window), box);
+  gtk_container_add(GTK_CONTAINER(window), outer);
 
   return window;
 }
@@ -185,54 +269,55 @@ static void NBFC_Applet_PositionPopup(GtkWidget* popup, GtkWidget* applet)
   gtk_window_move(GTK_WINDOW(popup), x, y);
 }
 
-static gboolean NBFC_Applet_PopupFocusOut(GtkWidget* widget, GdkEventFocus* event, gpointer _data)
+static gboolean NBFC_Applet_PopupFocusOut(GtkWidget* widget, GdkEventFocus* event, gpointer user_data)
 {
-  if (NBFC_Applet_Popup != NULL) {
-    gtk_widget_destroy(NBFC_Applet_Popup);
-    NBFC_Applet_Popup = NULL;
+  struct NBFC_AppletState* state = user_data;
+  if (state->popup != NULL) {
+    gtk_widget_destroy(state->popup);
+    state->popup = NULL;
   }
 
   return FALSE;
 }
 
-static void NBFC_Applet_PopupDestroyed(GtkWidget* widget, gpointer _data) {
-  NBFC_Applet_Popup = NULL;
+static void NBFC_Applet_PopupDestroyed(GtkWidget* widget, gpointer user_data) {
+  struct NBFC_AppletState* state = user_data;
+  state->popup = NULL;
 }
 
 static gboolean NBFC_Applet_ButtonPress(GtkWidget* widget, GdkEventButton* event, gpointer _data)
 {
-  if (event->button != 1)
+  struct NBFC_AppletState* state = g_object_get_data(G_OBJECT(widget), "nbfc-state");
+  if (event->button != 1 && event->button != 3)
     return FALSE;
 
   // Close the popup if it's open
-  if (NBFC_Applet_Popup != NULL) {
-    gtk_widget_destroy(NBFC_Applet_Popup);
-    NBFC_Applet_Popup = NULL;
+  if (state->popup != NULL) {
+    gtk_widget_destroy(state->popup);
+    state->popup = NULL;
     return TRUE;
   }
 
   // Create new popup
-  NBFC_Applet_Popup = NBFC_Applet_CreatePopup();
-  if (! NBFC_Applet_Popup)
-    return TRUE;
+  state->popup = NBFC_Applet_CreatePopup(state);
 
   g_signal_connect(
-      NBFC_Applet_Popup,
+      state->popup,
       "focus-out-event",
       G_CALLBACK(NBFC_Applet_PopupFocusOut),
-      NULL
+      state
   );
 
   g_signal_connect(
-      NBFC_Applet_Popup,
+      state->popup,
       "destroy",
       G_CALLBACK(NBFC_Applet_PopupDestroyed),
-      NULL
+      state
   );
 
-  NBFC_Applet_PositionPopup(NBFC_Applet_Popup, widget);
-  gtk_widget_show_all(NBFC_Applet_Popup);
-  gtk_widget_grab_focus(NBFC_Applet_Popup);
+  NBFC_Applet_PositionPopup(state->popup, widget);
+  gtk_widget_show_all(state->popup);
+  gtk_widget_grab_focus(state->popup);
   return TRUE;
 }
 
@@ -258,21 +343,22 @@ static void NBFC_Applet_SizeAllocate(GtkWidget* widget, GdkRectangle* allocation
   // raw allocation would pin the icon at one pixel forever, so size from the
   // configured panel size instead.
   const gint size = mate_panel_applet_get_size(MATE_PANEL_APPLET(widget));
+  struct NBFC_AppletState* state = g_object_get_data(G_OBJECT(widget), "nbfc-state");
 
-  if (size <= 0 || (guint) size == NBFC_Applet_IconSize)
+  if (size <= 0 || (guint) size == state->icon_size)
     return;
 
-  NBFC_Applet_IconSize = size;
+  state->icon_size = size;
 
   GdkPixbuf* pixbuf = NBFC_Applet_LoadIcon(size);
-  gtk_image_set_from_pixbuf(GTK_IMAGE(NBFC_Applet_Image), pixbuf);
+  gtk_image_set_from_pixbuf(GTK_IMAGE(state->image), pixbuf);
   if (pixbuf)
     g_object_unref(pixbuf);
 }
 
-static GtkWidget* NBFC_Applet_GetIcon(void) {
+static GtkWidget* NBFC_Applet_GetIcon(struct NBFC_AppletState* state) {
   gint width, height;
-  gint size = NBFC_Applet_IconSize;
+  gint size = state->icon_size;
 
   if (size <= 0) {
     gtk_icon_size_lookup(GTK_ICON_SIZE_BUTTON, &width, &height);
@@ -287,17 +373,28 @@ static GtkWidget* NBFC_Applet_GetIcon(void) {
   return image;
 }
 
+static void NBFC_Applet_Destroyed(GtkWidget* widget, gpointer _data) {
+  struct NBFC_AppletState* state = g_object_get_data(G_OBJECT(widget), "nbfc-state");
+
+  if (state->popup != NULL)
+    gtk_widget_destroy(state->popup);
+}
+
 static void NBFC_Applet_Construct(MatePanelApplet* applet)
 {
-  NBFC_Applet_Image = NBFC_Applet_GetIcon();
+  struct NBFC_AppletState* state = g_new0(struct NBFC_AppletState, 1);
+
+  g_object_set_data_full(G_OBJECT(applet), "nbfc-state", state, g_free);
+
+  state->image = NBFC_Applet_GetIcon(state);
 
   // Break the 1x1 deadlock: demand the panel size up front, the way the
   // wncklet applets do.
   const gint psz = mate_panel_applet_get_size(applet);
   if (psz > 0)
-    gtk_widget_set_size_request(GTK_WIDGET(NBFC_Applet_Image), psz, psz);
+    gtk_widget_set_size_request(GTK_WIDGET(state->image), psz, psz);
 
-  gtk_container_add(GTK_CONTAINER(applet), NBFC_Applet_Image);
+  gtk_container_add(GTK_CONTAINER(applet), state->image);
 
   g_signal_connect(
       applet,
@@ -310,6 +407,13 @@ static void NBFC_Applet_Construct(MatePanelApplet* applet)
       applet,
       "size-allocate",
       G_CALLBACK(NBFC_Applet_SizeAllocate),
+      NULL
+  );
+
+  g_signal_connect(
+      applet,
+      "destroy",
+      G_CALLBACK(NBFC_Applet_Destroyed),
       NULL
   );
 
